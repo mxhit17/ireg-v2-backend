@@ -111,6 +111,7 @@ model consultation_services {
   created_at    DateTime        @default(now()) @db.Timestamptz(6)
   updated_at    DateTime        @default(now()) @db.Timestamptz(6)
   consultations consultations[]
+  sme_services  sme_services[]
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -398,6 +399,8 @@ model users {
   project_view_events                                   project_view_events[]
   saved_projects                                        saved_projects[]
   user_roles                                            user_roles[]
+  sme_profiles                                          sme_profiles?           @relation("sme_profiles_user")
+  sme_profiles_verified                                 sme_profiles[]          @relation("sme_profiles_verifier")
 }
 
 model pending_registrations {
@@ -533,4 +536,52 @@ enum user_status {
   ACTIVE
   SUSPENDED
   DEACTIVATED
+}
+
+/// Public profile of an SME (consultation expert); 1:1 with users. See database_scripts/schema_script_8.sql.
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model sme_profiles {
+  user_id                    String                  @id @db.Uuid
+  headline                   String                  @db.VarChar(150)
+  bio                        String?
+  years_of_experience        Int?                    @db.SmallInt
+  qualifications             String[]                @default([]) @db.VarChar(100)
+  specializations            String[]                @default([]) @db.VarChar(100)
+  languages                  String[]                @default([]) @db.VarChar(50)
+  city                       String?                 @db.VarChar(150)
+  state                      String?                 @db.VarChar(150)
+  /// Admin-only, never sent to users.
+  registration_authority     String?                 @db.VarChar(150)
+  /// Admin-only, never sent to users.
+  registration_number        String?                 @db.VarChar(100)
+  verification_status        sme_verification_status @default(PENDING)
+  verified_by                String?                 @db.Uuid
+  verified_at                DateTime?               @db.Timestamptz(6)
+  is_accepting_consultations Boolean                 @default(true)
+  created_at                 DateTime                @default(now()) @db.Timestamptz(6)
+  updated_at                 DateTime                @default(now()) @db.Timestamptz(6)
+  deleted_at                 DateTime?               @db.Timestamptz(6)
+  users                      users                   @relation("sme_profiles_user", fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_sme_profiles_user")
+  verifier                   users?                  @relation("sme_profiles_verifier", fields: [verified_by], references: [id], onUpdate: NoAction, map: "fk_sme_profiles_verified_by")
+  sme_services               sme_services[]
+
+  @@index([verification_status, is_accepting_consultations], map: "idx_sme_profiles_bookable", where: raw("(deleted_at IS NULL)"))
+}
+
+/// Which consultation services an SME can take (a Lawyer → "Lawyer", a CA → "Chartered Accountant").
+model sme_services {
+  sme_id                String                @db.Uuid
+  service_id            String                @db.Uuid
+  created_at            DateTime              @default(now()) @db.Timestamptz(6)
+  sme_profiles          sme_profiles          @relation(fields: [sme_id], references: [user_id], onDelete: Cascade, onUpdate: NoAction, map: "fk_sme_services_sme")
+  consultation_services consultation_services @relation(fields: [service_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_sme_services_service")
+
+  @@id([sme_id, service_id])
+  @@index([service_id], map: "idx_sme_services_service")
+}
+
+enum sme_verification_status {
+  PENDING
+  VERIFIED
+  SUSPENDED
 }

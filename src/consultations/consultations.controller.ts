@@ -21,6 +21,7 @@ import { AssignConsultationDto } from './dto/assign-consultation.dto';
 import { ListMessagesDto } from './dto/list-messages.dto';
 import { InitiatePaymentDto } from './dto/initiate-payment.dto';
 import { PaginationDto } from 'src/common/pagination/pagination.dto';
+import { ListAssignableSmesDto } from './dto/list-assignable-smes.dto';
 
 interface AuthenticatedRequest extends Request {
   user: { id: string; email: string; roles: string[] };
@@ -80,7 +81,7 @@ export class ConsultationsController {
   @Get('admin/consultations/smes')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)
-  listSmes(@Query() query: PaginationDto) {
+  listSmes(@Query() query: ListAssignableSmesDto) {
     return this.consultations.listSmes(query);
   }
 

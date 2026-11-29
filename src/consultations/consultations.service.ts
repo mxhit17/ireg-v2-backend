@@ -8,7 +8,11 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { consultation_status, message_type } from 'src/generated/prisma/enums';
+import {
+  consultation_status,
+  message_type,
+  sme_verification_status,
+} from 'src/generated/prisma/enums';
 import { CashfreeService } from './cashfree.service';
 import { CreateConsultationDto } from './dto/create-consultation.dto';
 import { CreateMessageDto } from './dto/create-message.dto';
@@ -16,6 +20,8 @@ import { ListMessagesDto } from './dto/list-messages.dto';
 import { createHash } from 'crypto';
 import { PaginationDto } from 'src/common/pagination/pagination.dto';
 import { paginate } from 'src/common/pagination/pagination.util';
+import { SmesService } from 'src/smes/smes.service';
+import { ListAssignableSmesDto } from './dto/list-assignable-smes.dto';
 
 const consultationInclude = {
   consultation_services: true,
@@ -23,7 +29,26 @@ const consultationInclude = {
     select: { id: true, name: true, email: true },
   },
   users_consultations_sme_idTousers: {
-    select: { id: true, name: true, email: true },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      profile_image_url: true,
+      // Public profile only — never registration details.
+      sme_profiles: {
+        select: {
+          headline: true,
+          bio: true,
+          years_of_experience: true,
+          qualifications: true,
+          specializations: true,
+          languages: true,
+          city: true,
+          state: true,
+          verification_status: true,
+        },
+      },
+    },
   },
 } as const;
 
@@ -33,6 +58,7 @@ export class ConsultationsService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly cashfree: CashfreeService,
+    private readonly smes: SmesService,
   ) {}
 
   listServices() {
@@ -58,10 +84,17 @@ export class ConsultationsService {
     if (!service)
       throw new NotFoundException('Consultation service not found.');
 
+    // A user can only pick an expert who offers this service
+    // (e.g. no Lawyer for a Chartered Accountant consultation).
+    if (dto.sme_id) {
+      await this.smes.assertBookable(dto.sme_id, service.id, service.name);
+    }
+
     return this.prisma.consultations.create({
       data: {
         user_id: userId,
         service_id: service.id,
+        sme_id: dto.sme_id ?? null,
         amount: service.price,
         currency: service.currency,
       },
@@ -163,11 +196,19 @@ export class ConsultationsService {
     });
   }
 
-  listSmes(query: PaginationDto) {
+  /** Experts an admin can assign; with service_id, only those who offer it. */
+  listSmes(query: ListAssignableSmesDto) {
     const where = {
       deleted_at: null,
       status: 'ACTIVE' as const,
       user_roles: { some: { roles: { name: 'SME' } } },
+      ...(query.service_id && {
+        sme_profiles: {
+          deleted_at: null,
+          verification_status: { not: sme_verification_status.SUSPENDED },
+          sme_services: { some: { service_id: query.service_id } },
+        },
+      }),
     };
 
     return paginate({
@@ -182,6 +223,13 @@ export class ConsultationsService {
             email: true,
             phone: true,
             profile_image_url: true,
+            sme_profiles: {
+              select: {
+                headline: true,
+                verification_status: true,
+                is_accepting_consultations: true,
+              },
+            },
           },
           orderBy: [{ name: 'asc' }, { id: 'asc' }],
           skip,
@@ -388,8 +436,26 @@ export class ConsultationsService {
 
     const consultation = await this.prisma.consultations.findUnique({
       where: { id },
+      include: { consultation_services: { select: { name: true } } },
     });
     if (!consultation) throw new NotFoundException('Consultation not found.');
+
+    // Admins may assign PENDING experts, but never one who is suspended or
+    // doesn't offer this consultation's service.
+    const offers = await this.prisma.sme_profiles.findFirst({
+      where: {
+        user_id: sme.id,
+        deleted_at: null,
+        verification_status: { not: sme_verification_status.SUSPENDED },
+        sme_services: { some: { service_id: consultation.service_id } },
+      },
+      select: { user_id: true },
+    });
+    if (!offers) {
+      throw new BadRequestException(
+        `This expert doesn't offer ${consultation.consultation_services.name} consultations, or is suspended.`,
+      );
+    }
     if (
       consultation.status !== consultation_status.PAID &&
       consultation.status !== consultation_status.ASSIGNED
@@ -618,14 +684,42 @@ export class ConsultationsService {
     }
   }
 
+  /**
+   * PENDING_PAYMENT → ASSIGNED when the user picked an expert who is still
+   * active; otherwise PAID, and an admin assigns one.
+   */
   private async markConsultationPaid(id: string, paymentId?: string) {
+    const current = await this.prisma.consultations.findUnique({
+      where: { id },
+      select: {
+        sme_id: true,
+        users_consultations_sme_idTousers: {
+          select: {
+            deleted_at: true,
+            sme_profiles: {
+              select: { deleted_at: true, verification_status: true },
+            },
+          },
+        },
+      },
+    });
+    const chosen = current?.users_consultations_sme_idTousers;
+    const expertActive =
+      !!current?.sme_id &&
+      !chosen?.deleted_at &&
+      !!chosen?.sme_profiles &&
+      !chosen.sme_profiles.deleted_at &&
+      chosen.sme_profiles.verification_status !==
+        sme_verification_status.SUSPENDED;
     await this.prisma.consultations.updateMany({
       where: {
         id,
         status: consultation_status.PENDING_PAYMENT,
       },
       data: {
-        status: consultation_status.PAID,
+        status: expertActive
+          ? consultation_status.ASSIGNED
+          : consultation_status.PAID,
         cashfree_payment_id: paymentId,
         payment_verified_at: new Date(),
         updated_at: new Date(),
