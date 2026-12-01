@@ -20,6 +20,7 @@ import { BlogsModule } from './blogs/blogs.module';
 import { ConsultationsModule } from './consultations/consultations.module';
 import { FeedbackModule } from './feedback/feedback.module';
 import { SmesModule } from './smes/smes.module';
+import { ConsultationServicesModule } from './consultation-services/consultation-services.module';
 
 @Module({
   imports: [
@@ -41,6 +42,7 @@ import { SmesModule } from './smes/smes.module';
     ConsultationsModule,
     FeedbackModule,
     SmesModule,
+    ConsultationServicesModule,
   ],
   controllers: [AppController],
   providers: [AppService],
