@@ -35,6 +35,7 @@ import { RateProjectDto } from './dto/rate-project.dto';
 import { CreateProjectCommentDto } from './dto/create-project-comment.dto';
 import { GetProjectCommentsDto } from './dto/get-project-comments.dto';
 import { SearchProjectsDto } from './dto/search-project.dto';
+import { SuggestProjectsDto } from './dto/suggest-projects.dto';
 import { OptionalJwtAuthGuard } from 'src/auth/guards/optional-jwt-auth.gaurd';
 import { RecordProjectViewDto } from './dto/record-project-view.dto';
 import { CreateProjectRequestDto } from './dto/create-project-request.dto';
@@ -137,6 +138,12 @@ export class ProjectsController {
   @Get('search')
   searchProjects(@Query() dto: SearchProjectsDto) {
     return this.projectsService.searchProjects(dto);
+  }
+
+  /** Type-ahead for the search bar: up to 10 projects whose name (or builder) matches q. */
+  @Get('suggestions')
+  suggestProjects(@Query() dto: SuggestProjectsDto) {
+    return this.projectsService.suggestProjects(dto);
   }
 
   @Get(':id')

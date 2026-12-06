@@ -20,6 +20,7 @@ import { RateProjectDto } from './dto/rate-project.dto';
 import { CreateProjectCommentDto } from './dto/create-project-comment.dto';
 import { GetProjectCommentsDto } from './dto/get-project-comments.dto';
 import { SearchProjectsDto } from './dto/search-project.dto';
+import { SuggestProjectsDto } from './dto/suggest-projects.dto';
 import { CreateProjectRequestDto } from './dto/create-project-request.dto';
 import { MailService } from 'src/mail/mail.service';
 import { project_request_status } from 'src/generated/prisma/enums';
@@ -1495,6 +1496,63 @@ export class ProjectsService {
         saved: false,
       },
     };
+  }
+
+  /**
+   * Type-ahead suggestions as the user types. Matches project names (and
+   * builder names), ranked: name starts with q → a word in the name starts
+   * with q → name contains q → builder matches; then by popularity, then A–Z.
+   */
+  async suggestProjects({ q, limit }: SuggestProjectsDto) {
+    // Treat the user's text literally inside ILIKE patterns.
+    const term = q.replace(/[\\%_]/g, (c) => `\\${c}`);
+    const contains = `%${term}%`;
+    const prefix = `${term}%`;
+    const wordPrefix = `% ${term}%`;
+
+    const rows = await this.prisma.$queryRaw<
+      {
+        id: string;
+        name: string;
+        slug: string;
+        locality: string | null;
+        city: string | null;
+        builder_name: string | null;
+        image_url: string | null;
+      }[]
+    >`
+      SELECT
+        p.id,
+        p.name,
+        p.slug,
+        p.locality,
+        p.city,
+        b.name AS builder_name,
+        (
+          SELECT pi.image_url
+          FROM project_images pi
+          WHERE pi.project_id = p.id
+          ORDER BY pi.display_order ASC, pi.created_at ASC
+          LIMIT 1
+        ) AS image_url
+      FROM projects p
+      JOIN builders b ON b.id = p.builder_id
+      LEFT JOIN project_stats s ON s.project_id = p.id
+      WHERE p.deleted_at IS NULL
+        AND (p.name ILIKE ${contains} OR b.name ILIKE ${contains})
+      ORDER BY
+        CASE
+          WHEN p.name ILIKE ${prefix} THEN 0
+          WHEN p.name ILIKE ${wordPrefix} THEN 1
+          WHEN p.name ILIKE ${contains} THEN 2
+          ELSE 3
+        END,
+        s.popularity_score DESC NULLS LAST,
+        p.name ASC
+      LIMIT ${limit}
+    `;
+
+    return { q, data: rows };
   }
 
   async searchProjects(dto: SearchProjectsDto) {
