@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { content_status } from '../generated/prisma/enums';
+import { blog_kind, content_status } from '../generated/prisma/enums';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateBlogDto } from './dto/create-blog.dto';
 import { UpdateBlogDto } from './dto/update-blog.dto';
@@ -15,20 +15,28 @@ const blogSelect = {
   cover_image_url: true,
   source_name: true,
   source_url: true,
+  kind: true,
   published_at: true,
   created_at: true,
   updated_at: true,
   users: { select: { id: true, name: true, profile_image_url: true } },
 };
 
+const ARTICLE_NEEDS_SOURCE =
+  'An article needs a link to its original source (source_url).';
+
 @Injectable()
 export class BlogsService {
   constructor(private readonly prisma: PrismaService, private readonly mediaService: MediaService) {}
   private readonly logger = new Logger(BlogsService.name);
 
-  listPublishedBlogs() {
+  listPublishedBlogs(kind?: blog_kind) {
     return this.prisma.blogs.findMany({
-      where: { status: content_status.PUBLISHED, deleted_at: null },
+      where: {
+        status: content_status.PUBLISHED,
+        deleted_at: null,
+        ...(kind && { kind }),
+      },
       orderBy: [{ published_at: 'desc' }, { created_at: 'desc' }],
       select: blogSelect,
     });
@@ -66,6 +74,16 @@ export class BlogsService {
         throw new BadRequestException(
           'Blog title and body cannot be empty.',
         );
+      }
+
+      // Blogs are IREG's own (no source); articles must credit their source.
+      const kind = dto.kind ?? blog_kind.BLOG;
+      const sourceUrl =
+        kind === blog_kind.ARTICLE ? dto.source_url?.trim() || null : null;
+      const sourceName =
+        kind === blog_kind.ARTICLE ? dto.source_name?.trim() || null : null;
+      if (kind === blog_kind.ARTICLE && !sourceUrl) {
+        throw new BadRequestException(ARTICLE_NEEDS_SOURCE);
       }
 
       // 2. Generate a URL-friendly slug from the title.
@@ -120,8 +138,9 @@ export class BlogsService {
           slug,
           excerpt: dto.excerpt?.trim() || null,
           body,
-          source_name: dto.source_name?.trim() || null,
-          source_url: dto.source_url?.trim() || null,
+          kind,
+          source_name: sourceName,
+          source_url: sourceUrl,
 
           cover_image_url: coverImageUrl,
           cover_image_public_id: uploadedPublicId,
@@ -139,6 +158,7 @@ export class BlogsService {
           cover_image_url: true,
           source_name: true,
           source_url: true,
+          kind: true,
           status: true,
           published_at: true,
           created_at: true,
@@ -277,7 +297,22 @@ export class BlogsService {
       }
 
       if (dto.source_url !== undefined) {
-        data.source_url = dto.source_url;
+        data.source_url = dto.source_url?.trim() || null;
+      }
+
+      // Check the post as it will be after this change.
+      const kind = dto.kind ?? existingBlog.kind;
+      if (dto.kind !== undefined) data.kind = dto.kind;
+      if (kind === blog_kind.BLOG) {
+        // IREG's own post: no outside source.
+        data.source_name = null;
+        data.source_url = null;
+      } else {
+        const finalUrl =
+          dto.source_url !== undefined
+            ? dto.source_url?.trim() || null
+            : existingBlog.source_url;
+        if (!finalUrl) throw new BadRequestException(ARTICLE_NEEDS_SOURCE);
       }
 
       // 3. Upload the new image if one was provided.
@@ -315,6 +350,7 @@ export class BlogsService {
           cover_image_url: true,
           source_name: true,
           source_url: true,
+          kind: true,
           status: true,
           published_at: true,
           created_at: true,
@@ -474,6 +510,7 @@ export class BlogsService {
         cover_image_url: true,
         source_name: true,
         source_url: true,
+        kind: true,
         status: true,
         published_at: true,
         created_at: true,

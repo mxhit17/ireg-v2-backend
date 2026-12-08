@@ -33,7 +33,9 @@
 // }
 // dto/create-blog.dto.ts
 
+import { blog_kind } from '../../generated/prisma/enums';
 import {
+  IsEnum,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -63,4 +65,9 @@ export class CreateBlogDto {
   @IsOptional()
   @IsUrl({ require_protocol: true })
   source_url?: string;
+
+  /** BLOG (IREG's own, default) or ARTICLE (from an online source — needs source_url). */
+  @IsOptional()
+  @IsEnum(blog_kind)
+  kind?: blog_kind;
 }
